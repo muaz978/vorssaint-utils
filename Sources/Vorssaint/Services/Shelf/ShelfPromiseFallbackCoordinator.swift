@@ -12,8 +12,22 @@ final class ShelfPromiseFallbackCoordinator<Value> {
     struct CallbackOutcome {
         let acceptFile: Bool
         let discardFallback: [Value]?
+        let retractFallback: [Value]?
         let fallback: [Value]?
         let reportFailure: Bool
+    }
+
+    private enum FallbackState: Equatable {
+        /// Direct pasteboard content is still available should every promise
+        /// fail before materializing a file.
+        case available
+        /// A successful promise made direct fallback unnecessary before it was
+        /// ever shown.
+        case suppressed
+        /// Direct fallback has been selected and may already be visible. A
+        /// late promise success must retract it rather than leave duplicate
+        /// content beside the materialized file.
+        case selected
     }
 
     private struct ReceiverState {
@@ -30,7 +44,7 @@ final class ShelfPromiseFallbackCoordinator<Value> {
     private var receivers: [Int: ReceiverState] = [:]
     private var hasSuccess = false
     private var hasFailure = false
-    private var fallbackConsumed = false
+    private var fallbackState: FallbackState = .available
     private var failureReported = false
     private var registrationFinished = false
 
@@ -72,6 +86,7 @@ final class ShelfPromiseFallbackCoordinator<Value> {
         guard var receiver = receivers[receiverID] else {
             return CallbackOutcome(acceptFile: false,
                                    discardFallback: nil,
+                                   retractFallback: nil,
                                    fallback: nil,
                                    reportFailure: false)
         }
@@ -94,8 +109,10 @@ final class ShelfPromiseFallbackCoordinator<Value> {
         }
         receivers[receiverID] = receiver
         hasSuccess = true
+        let fallbackAction = fallbackActionForSuccess()
         return CallbackOutcome(acceptFile: true,
-                               discardFallback: consumeFallbackIfNeeded(),
+                               discardFallback: fallbackAction.discard,
+                               retractFallback: fallbackAction.retract,
                                fallback: nil,
                                reportFailure: reportFailureIfReady())
     }
@@ -108,6 +125,7 @@ final class ShelfPromiseFallbackCoordinator<Value> {
         guard var receiver = receivers[receiverID], !receiver.isWholesaleFailure else {
             return CallbackOutcome(acceptFile: false,
                                    discardFallback: nil,
+                                   retractFallback: nil,
                                    fallback: nil,
                                    reportFailure: false)
         }
@@ -129,11 +147,13 @@ final class ShelfPromiseFallbackCoordinator<Value> {
         guard let outcome = completedOutcomeIfReady() else {
             return CallbackOutcome(acceptFile: false,
                                    discardFallback: nil,
+                                   retractFallback: nil,
                                    fallback: nil,
                                    reportFailure: false)
         }
         return CallbackOutcome(acceptFile: false,
                                discardFallback: outcome.discardFallback,
+                               retractFallback: outcome.retractFallback,
                                fallback: outcome.fallback,
                                reportFailure: outcome.reportFailure)
     }
@@ -147,6 +167,7 @@ final class ShelfPromiseFallbackCoordinator<Value> {
         guard var receiver = receivers[receiverID], !receiver.isWholesaleFailure else {
             return CallbackOutcome(acceptFile: false,
                                    discardFallback: nil,
+                                   retractFallback: nil,
                                    fallback: nil,
                                    reportFailure: false)
         }
@@ -164,19 +185,27 @@ final class ShelfPromiseFallbackCoordinator<Value> {
         guard let outcome = completedOutcomeIfReady() else {
             return CallbackOutcome(acceptFile: false,
                                    discardFallback: nil,
+                                   retractFallback: nil,
                                    fallback: nil,
                                    reportFailure: false)
         }
         return CallbackOutcome(acceptFile: false,
                                discardFallback: outcome.discardFallback,
+                               retractFallback: outcome.retractFallback,
                                fallback: outcome.fallback,
                                reportFailure: outcome.reportFailure)
     }
 
-    private func consumeFallbackIfNeeded() -> [Value]? {
-        guard !fallbackConsumed else { return nil }
-        fallbackConsumed = true
-        return items.isEmpty ? nil : items
+    private func fallbackActionForSuccess() -> (discard: [Value]?, retract: [Value]?) {
+        switch fallbackState {
+        case .available:
+            fallbackState = .suppressed
+            return (items.isEmpty ? nil : items, nil)
+        case .selected:
+            return (nil, items.isEmpty ? nil : items)
+        case .suppressed:
+            return (nil, nil)
+        }
     }
 
     private func completedOutcomeIfReady() -> CallbackOutcome? {
@@ -186,28 +215,33 @@ final class ShelfPromiseFallbackCoordinator<Value> {
         if hasSuccess {
             return CallbackOutcome(acceptFile: false,
                                    discardFallback: nil,
+                                   retractFallback: nil,
                                    fallback: nil,
                                    reportFailure: reportFailureIfReady())
         }
-        guard !fallbackConsumed else {
+        guard fallbackState == .available else {
             return CallbackOutcome(acceptFile: false,
                                    discardFallback: nil,
+                                   retractFallback: nil,
                                    fallback: nil,
                                    reportFailure: reportFailureIfReady())
         }
-        fallbackConsumed = true
         if items.isEmpty {
+            fallbackState = .suppressed
             return CallbackOutcome(acceptFile: false,
                                    discardFallback: nil,
+                                   retractFallback: nil,
                                    fallback: nil,
                                    reportFailure: reportFailureIfReady())
         }
+        fallbackState = .selected
         // Direct fallback is the user-visible recovery for a completely
         // failed promise batch. Mark that failure handled so a later file
         // from the same receiver cannot re-arm the suppressed notification.
         failureReported = true
         return CallbackOutcome(acceptFile: false,
                                discardFallback: nil,
+                               retractFallback: nil,
                                fallback: items,
                                reportFailure: false)
     }

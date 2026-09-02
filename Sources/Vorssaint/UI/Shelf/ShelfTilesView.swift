@@ -4,8 +4,30 @@
 import AppKit
 import SwiftUI
 
-/// A transparent strip that moves the whole panel when dragged. Used over the
-/// header and empty shelf space; tiles stay free to start item drags.
+/// A transparent AppKit destination that preserves the original dragging
+/// pasteboard. It deliberately does not handle mouse events, so it can sit
+/// behind buttons and the docked pill without turning a click into a window
+/// move.
+struct ShelfDropTarget: NSViewRepresentable {
+    var acceptsDrops = false
+    var onDropAccepted: (() -> Void)?
+
+    func makeNSView(context: Context) -> ShelfDropTargetView {
+        let view = ShelfDropTargetView()
+        view.acceptsDrops = acceptsDrops
+        view.onDropAccepted = onDropAccepted
+        return view
+    }
+
+    func updateNSView(_ nsView: ShelfDropTargetView, context: Context) {
+        nsView.acceptsDrops = acceptsDrops
+        nsView.onDropAccepted = onDropAccepted
+    }
+}
+
+/// A transparent strip that moves the whole panel when dragged. Keep this
+/// separate from `ShelfDropTarget` so only explicit panel chrome can begin a
+/// window move.
 struct WindowMoveHandle: NSViewRepresentable {
     var acceptsDrops = false
     var onDropAccepted: (() -> Void)?
@@ -23,7 +45,7 @@ struct WindowMoveHandle: NSViewRepresentable {
     }
 }
 
-class ShelfPanelMoveView: NSView {
+class ShelfDropTargetView: NSView {
     var acceptsDrops = false {
         didSet { syncDraggedTypes() }
     }
@@ -37,12 +59,6 @@ class ShelfPanelMoveView: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    override func mouseDown(with event: NSEvent) {
-        ShelfService.shared.beginInteraction()
-        defer { ShelfService.shared.endInteraction() }
-        window?.performDrag(with: event)
-    }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         let operation = dropOperation(for: sender)
@@ -71,20 +87,28 @@ class ShelfPanelMoveView: NSView {
         ShelfService.shared.setDropTargeted(false)
     }
 
-    private func syncDraggedTypes() {
+    fileprivate func syncDraggedTypes() {
         unregisterDraggedTypes()
         if acceptsDrops {
             registerForDraggedTypes(ShelfService.tileDropTypes)
         }
     }
 
-    private func dropOperation(for sender: NSDraggingInfo) -> NSDragOperation {
+    fileprivate func dropOperation(for sender: NSDraggingInfo) -> NSDragOperation {
         guard acceptsDrops,
               !ShelfService.shared.isInternalDragActive,
               ShelfService.shared.canAcceptPasteboard(sender.draggingPasteboard) else {
             return []
         }
         return .copy
+    }
+}
+
+class ShelfPanelMoveView: ShelfDropTargetView {
+    override func mouseDown(with event: NSEvent) {
+        ShelfService.shared.beginInteraction()
+        defer { ShelfService.shared.endInteraction() }
+        window?.performDrag(with: event)
     }
 }
 

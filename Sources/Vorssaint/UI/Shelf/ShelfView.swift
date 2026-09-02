@@ -46,7 +46,7 @@ struct ShelfView: View {
                 // This stays above the material view, but below the panel's
                 // controls, so the entire card receives the original AppKit
                 // dragging pasteboard without changing normal button clicks.
-                WindowMoveHandle(acceptsDrops: true) {
+                ShelfDropTarget(acceptsDrops: true) {
                     shelf.noteInteraction()
                     onAccept?()
                 }
@@ -233,7 +233,7 @@ struct ShelfView: View {
                         .lineLimit(2)
                 }
             )
-            .overlay(WindowMoveHandle(acceptsDrops: true))
+            .overlay(ShelfDropTarget(acceptsDrops: true))
     }
 
     private func trashAction() {

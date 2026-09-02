@@ -254,6 +254,11 @@ final class ShelfService: ObservableObject {
     /// Promise callbacks can fail independently during one multi-file drop.
     /// Keep the failure feedback useful without beeping once per attachment.
     private var promiseFailureFeedbackScheduled = false
+    /// A promise can report a wholesale receiver error and select the direct
+    /// pasteboard fallback just before an attachment materializes. Remember
+    /// that a late success retracted that fallback even if its queued main
+    /// queue append has not run yet.
+    private var retractedPromiseFallbackIDs = Set<UUID>()
 
     private var persistScheduled = false
     /// Gates persistence until the restore has landed, so an early mutation
@@ -1571,6 +1576,9 @@ final class ShelfService: ObservableObject {
                         self.applyPromiseFallback(outcome, mergingInto: targetID)
                         return
                     }
+                    if let fallback = outcome.retractFallback {
+                        self.retractPromisedFallback(fallback)
+                    }
                     if let fallback = outcome.discardFallback {
                         self.discardOwnedPayloads(in: fallback)
                     }
@@ -1647,6 +1655,12 @@ final class ShelfService: ObservableObject {
                                        mergingInto targetID: UUID?) -> Bool {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
+            let fallbackIDs = Set(fallbackItems.map(\.id))
+            guard self.retractedPromiseFallbackIDs.isDisjoint(with: fallbackIDs) else {
+                self.retractedPromiseFallbackIDs.subtract(fallbackIDs)
+                self.discardOwnedPayloads(in: fallbackItems)
+                return
+            }
             if let targetID, self.merge(fallbackItems, into: targetID) {
                 self.startContentThumbnails(for: fallbackItems)
                 self.lastAddedID = self.dragItems(for: fallbackItems).last?.id
@@ -1664,6 +1678,23 @@ final class ShelfService: ObservableObject {
             }
         }
         return true
+    }
+
+    /// Removes direct fallback content when a promise reports a late success.
+    /// This works whether the fallback is already on the Shelf or its main
+    /// queue append is still pending, so a subject tile cannot coexist with a
+    /// real attachment from the same drag.
+    private func retractPromisedFallback(_ fallbackItems: [Item]) {
+        let fallbackIDs = Set(fallbackItems.map(\.id))
+        guard !fallbackIDs.isEmpty else { return }
+        retractedPromiseFallbackIDs.formUnion(fallbackIDs)
+
+        var removed: [Item] = []
+        removeItems(fallbackIDs, from: &items, removed: &removed)
+        guard !removed.isEmpty else { return }
+        cleanSelectionState()
+        discardOwnedPayloads(in: removed)
+        noteInteraction()
     }
 
     /// Promise materialization is asynchronous, so a drop cannot return a

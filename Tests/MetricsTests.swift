@@ -21805,18 +21805,19 @@ struct MetricsTests {
                "a partial receiver failure is reported after the batch completes")
 
         // If an error closes a receiver, a late success from that receiver
-        // must be kept even when fallback has already been selected.
+        // must be kept and retract direct fallback that was already selected.
         let lateSuccess = ShelfPromiseFallbackCoordinator(
             items: ["subject"], receiverCount: 1)
         lateSuccess.registerReceiver(0, expectedFileCount: 2)
         _ = lateSuccess.recordReceiverFailure(for: 0)
         let lateFailureCompletion = lateSuccess.finishRegistration()
-        let ignoredLateSuccess = lateSuccess.recordSuccess(for: 0)
+        let retainedLateSuccess = lateSuccess.recordSuccess(for: 0)
         expect(lateFailureCompletion?.fallback == ["subject"]
-                && ignoredLateSuccess.acceptFile
-                && ignoredLateSuccess.discardFallback == nil
-                && !ignoredLateSuccess.reportFailure,
-               "a late callback after wholesale failure is preserved without rearming failure feedback")
+                && retainedLateSuccess.acceptFile
+                && retainedLateSuccess.discardFallback == nil
+                && retainedLateSuccess.retractFallback == ["subject"]
+                && !retainedLateSuccess.reportFailure,
+               "a late callback retracts selected fallback before preserving the promised file")
 
         // A completely failed multi-receiver batch still uses the direct
         // representation, but only after every receiver has failed.
@@ -21860,14 +21861,28 @@ struct MetricsTests {
             "Sources/Vorssaint/UI/Shelf/ShelfDropZoneView.swift", encoding: .utf8)) ?? ""
         let shelfTilesSource = (try? String(contentsOfFile:
             "Sources/Vorssaint/UI/Shelf/ShelfTilesView.swift", encoding: .utf8)) ?? ""
+        expect(!shelfPromiseServiceSource.isEmpty
+                && !shelfViewSource.isEmpty
+                && !shelfDropZoneSource.isEmpty
+                && !shelfTilesSource.isEmpty,
+               "the Shelf promise source checks read every guarded implementation file")
         expect(shelfPromiseServiceSource.contains("recordReceiverFailure(for: receiverID)")
-                && shelfPromiseServiceSource.contains("recordFileFailure(for: receiverID)"),
+                && shelfPromiseServiceSource.contains("recordFileFailure(for: receiverID)")
+                && shelfPromiseServiceSource.contains("retractPromisedFallback(fallback)")
+                && shelfPromiseServiceSource.contains("retractedPromiseFallbackIDs"),
                "AppKit receiver errors and local copy failures use distinct promise accounting")
         expect(!shelfPromiseServiceSource.contains("loadFileRepresentation(forTypeIdentifier:"),
                "Shelf no longer resolves promised files through NSItemProvider placeholders")
-        expect(shelfViewSource.contains("WindowMoveHandle(acceptsDrops: true)")
-                && shelfDropZoneSource.contains("WindowMoveHandle(acceptsDrops: true)"),
+        expect(shelfViewSource.contains("ShelfDropTarget(acceptsDrops: true)")
+                && shelfDropZoneSource.contains("ShelfDropTarget(acceptsDrops: true)"),
                "both Shelf panel surfaces receive drops through the AppKit promise route")
+        let dropTargetBody = shelfTilesSource.components(separatedBy: "class ShelfDropTargetView: NSView")
+            .dropFirst().first?.components(separatedBy: "final class ShelfPanelMoveView").first ?? ""
+        expect(!dropTargetBody.isEmpty
+                && !dropTargetBody.contains("mouseDown(with:")
+                && shelfTilesSource.contains("class ShelfPanelMoveView: ShelfDropTargetView")
+                && shelfTilesSource.contains("window?.performDrag(with: event)"),
+               "drop-only surfaces preserve click handling while panel handles retain window movement")
         expect(shelfTilesSource.contains("registerForDraggedTypes(ShelfService.tileDropTypes)")
                 && shelfTilesSource.contains(
                     "ShelfService.shared.accept(pasteboard: sender.draggingPasteboard)"),

@@ -56,7 +56,7 @@ private struct ShelfPill: View {
         .background(
             ZStack {
                 HUDBackdrop(cornerRadius: 13)
-                WindowMoveHandle(acceptsDrops: true) { shelf.dockDidAccept() }
+                ShelfDropTarget(acceptsDrops: true) { shelf.dockDidAccept() }
             }
         )
         .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
